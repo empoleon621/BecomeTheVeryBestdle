@@ -6,6 +6,8 @@ A daily Pokémon challenge. Everyone gets the same six random Pokémon and faces
 
 The challenge resets at 9 p.m. Pacific. Finished wins and losses count toward the day's leaderboard. You can replay past challenges from the archive without changing their standings.
 
+After winning or losing the daily challenge, choose **Play an endless run** for a fresh random team and league. Finish that run to start another. Endless progress and reports save locally in your browser, resume after a refresh, and never change daily progress or leaderboard stats.
+
 Battles run in the browser with the Pokémon Showdown simulator. The game uses Gen 9 singles mechanics and allows older Pokémon and moves through National Dex. Mega Evolution, Z-Moves, Dynamax, and Terastallization are disabled.
 
 ## Run locally

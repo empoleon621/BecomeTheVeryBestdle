@@ -346,10 +346,12 @@ function useMedicine(item, member) {
 }
 
 export class LeagueRun {
-  constructor(day, saved) {
+  constructor(day, saved, {mode = 'daily', seed = day} = {}) {
     this.day = day;
-    this.league = dailyLeague(day);
-    this.team = draftTeam(day);
+    this.seed = seed;
+    this.rulesDay = mode === 'endless' ? '9999-12-31' : day;
+    this.league = dailyLeague(this.rulesDay, seed);
+    this.team = draftTeam(seed);
     this.round = saved?.round ?? 0;
     this.roundTurns = saved?.roundTurns ?? [];
     this.bag = Object.fromEntries(Object.keys(bagItems).map(id => [id, saved?.bag?.[id] ?? 0]));
@@ -361,7 +363,7 @@ export class LeagueRun {
   }
 
   initialParty() {
-    const battle = new Battle({formatid: battleFormat(this.day), seed: seedFor('party/' + this.day)});
+    const battle = new Battle({formatid: battleFormat(this.rulesDay), seed: seedFor('party/' + this.seed)});
     battle.setPlayer('p1', {name: 'Challenger', team: structuredClone(this.team)});
     return battle.p1.pokemon.map(campParty);
   }
@@ -372,12 +374,12 @@ export class LeagueRun {
     const leadIndex = this.team.findIndex(set => speciesId(set) === leadId);
     const party = this.team.slice();
     party.unshift(...party.splice(leadIndex, 1));
-    const format = Dex.formats.get(battleFormat(this.day), true);
+    const format = Dex.formats.get(battleFormat(this.rulesDay), true);
     const battle = new Battle({
       format: {...format, onBattleStart() {
         this.p1.pokemonLeft = this.p1.pokemon.filter(pokemon => pokemon.hp > 0).length;
       }},
-      seed: seedFor('battle/' + this.day + '/' + this.round),
+      seed: seedFor('battle/' + this.seed + '/' + this.round),
     });
     const playerSets = party.map(original => {
       const set = structuredClone(original);
@@ -413,7 +415,7 @@ export class LeagueRun {
     if (this.phase !== 'advance') return false;
     const {battle} = this;
     const party = battle.p1.pokemon.map(campParty);
-    const offers = rewardOffers(this.day, this.round);
+    const offers = rewardOffers(this.seed, this.round);
     const option = offers.includes(reward) ? rewards[reward] : null;
     if (option?.item) {
       if (targets.length) return false;
@@ -453,8 +455,8 @@ export class LeagueRun {
     let attempts = 0;
     while (!battle.ended && battle.p1.isChoiceDone() && battle.p2.activeRequest &&
         !battle.p2.activeRequest.wait && !battle.p2.isChoiceDone()) {
-      const seed = seedFor('cpu/' + this.day + '/' + this.round + '/' + battle.turn + '/' + attempts++);
-      const command = firstChoice ?? cpuChoice(battle, seed, this.day);
+      const seed = seedFor('cpu/' + this.seed + '/' + this.round + '/' + battle.turn + '/' + attempts++);
+      const command = firstChoice ?? cpuChoice(battle, seed, this.rulesDay);
       firstChoice = null;
       if (!battle.choose('p2', command) && !battle.choose('p2', 'default')) {
         throw new Error('The opponent could not select a legal action.');
@@ -468,10 +470,10 @@ export class LeagueRun {
     const player = this.battle.p1;
     const pokemon = player.active[0];
     const move = command.startsWith('move ') && player.activeRequest?.active?.[0]?.moves[Number(command.at(-1)) - 1];
-    const {battle, day, round} = this;
+    const {battle, rulesDay, seed, round} = this;
     const opponent = battle.p2;
-    const cpu = day >= smartTrainerFrom && opponent.activeRequest && !opponent.activeRequest.wait &&
-      !opponent.isChoiceDone() ? cpuChoice(battle, seedFor('cpu/' + day + '/' + round + '/' + battle.turn + '/0'), day) : undefined;
+    const cpu = rulesDay >= smartTrainerFrom && opponent.activeRequest && !opponent.activeRequest.wait &&
+      !opponent.isChoiceDone() ? cpuChoice(battle, seedFor('cpu/' + seed + '/' + round + '/' + battle.turn + '/0'), rulesDay) : undefined;
     if (!battle.choose('p1', command)) {
       this.error = (this.battle.p1.choice.error || 'That action is unavailable.').replace(/^\[(?:Invalid|Unavailable) choice\] /, '');
       return false;
@@ -497,7 +499,7 @@ export class LeagueRun {
     if (!pokemon) return message;
 
     const {battle} = this;
-    const cpu = cpuChoice(battle, seedFor('cpu/' + this.day + '/' + this.round + '/' + battle.turn + '/0'), this.day);
+    const cpu = cpuChoice(battle, seedFor('cpu/' + this.seed + '/' + this.round + '/' + battle.turn + '/0'), this.rulesDay);
     battle.add('bag', 'You used ' + bagItems[item].name + '!');
     battle.add('bag', message);
     if (item !== 'fullrestore') {
@@ -538,7 +540,7 @@ export class LeagueRun {
     const totalTurns = this.roundTurns.reduce((sum, turns) => sum + turns, this.battle?.turn ?? 0);
     const summary = {
       trainer, phase, wins: this.wins, bag: {...this.bag}, canUseBag: this.canUseBag,
-      rewardOffers: phase === 'advance' ? rewardOffers(this.day, this.round) : [],
+      rewardOffers: phase === 'advance' ? rewardOffers(this.seed, this.round) : [],
       records: outcome ? reportRun(this.stats, this.team, {
         outcome, turns: totalTurns,
         opponentCount: this.league.reduce((sum, opponent) => sum + opponent.team.length, 0),

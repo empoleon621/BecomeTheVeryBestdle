@@ -59,8 +59,8 @@ function eliteRoster(day, name, type, roster) {
   return pool.filter((_, index) => selected.has(index));
 }
 
-export function dailyLeague(day) {
-  const rng = new PRNG(seedFor('league/' + day));
+export function dailyLeague(day, seed = day) {
+  const rng = new PRNG(seedFor('league/' + seed));
   const eligible = trainers.slice();
   rng.shuffle(eligible);
   const specialists = day >= typedEliteFrom
@@ -74,7 +74,7 @@ export function dailyLeague(day) {
       const themed = round < 4 && day >= typedEliteFrom
         ? base.filter(set => Dex.species.get(set.species).types.includes(type))
         : base;
-      const picks = round < 4 && day >= expandedElitePoolsFrom ? eliteRoster(day, name, type, themed) : themed;
+      const picks = round < 4 && day >= expandedElitePoolsFrom ? eliteRoster(seed, name, type, themed) : themed;
       return {
         id: name.toLowerCase(), name, type, mark,
         team: picks.map(set => ({...structuredClone(set), level: [73, 75, 77, 79, 82][round]})),

@@ -3,6 +3,7 @@ import {canUse, LeagueRun, rewardTargets} from './battle.js';
 import {bagItems, dayKey, firstChallengeDay, isArchiveDay, resetAt, rewards} from './league.js';
 import {corridorArt, creaturePaths, idleFrame, trainerSprite, walkFrames} from './pixel-art.js';
 import {randomId} from './run-stats.js';
+import {loadSession, nextEndlessSession, saveSession} from './run-session.js';
 import forest from './battle-forest.png';
 import fullRestoreIcon from './graphics/items/fullrestore.png';
 import maxReviveIcon from './graphics/items/maxrevive.png';
@@ -12,13 +13,15 @@ import './style.css';
 const app = document.querySelector('#app');
 const details = document.querySelector('#details');
 const today = dayKey();
-const requestedArchive = new URLSearchParams(location.search).get('archive');
-const archiveDay = isArchiveDay(requestedArchive, today) ? requestedArchive : null;
-const day = archiveDay ?? today;
+const storage = {getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value)};
+const session = loadSession({search: location.search, storage, today});
+const endlessMode = session.mode === 'endless';
+const archiveDay = session.mode === 'archive' ? session.day : null;
+const day = session.day;
+if (new URLSearchParams(location.search).has('endless') && !endlessMode && !archiveDay) history.replaceState(null, '', '?');
 const resetsAt = resetAt(day);
 const gameName = 'BecomeTheVeryBestdle';
 const gameUrl = 'https://empoleon621.github.io/BecomeTheVeryBestdle/';
-const storageKey = archiveDay ? 'bestdle:archive:' + day : 'league-after-dark:v5';
 const recordsOrigin = import.meta.env.VITE_RECORDS_ORIGIN ?? '';
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const colors = {
@@ -39,16 +42,8 @@ const date = new Intl.DateTimeFormat('en-US', {timeZone:'UTC', month:'short', da
   .format(new Date(day + 'T00:00:00Z')).toUpperCase();
 const rest = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-let run;
-let runTicket;
-try {
-  const saved = JSON.parse(localStorage.getItem(storageKey));
-  run = new LeagueRun(day, saved?.day === day ? saved : null);
-  run.view();
-  runTicket = saved?.day === day ? saved.ticket : undefined;
-} catch {
-  run = new LeagueRun(day);
-}
+let run = session.run;
+let runTicket = session.ticket;
 let menu = 'command';
 let partySelected = '';
 let selected = '';
@@ -64,12 +59,7 @@ let logOpen = false;
 let travelTimer;
 
 function save() {
-  if (!archiveDay && dayKey() !== day) return;
-  try {
-    localStorage.setItem(storageKey, JSON.stringify({day, ...run.snapshot(), ticket: runTicket}));
-  } catch {
-    // A browser can disallow local storage for local files.
-  }
+  saveSession({...session, run, ticket: runTicket}, storage);
 }
 
 function sprite(member, className, {back = false, animated = false} = {}) {
@@ -253,11 +243,12 @@ function actions(view) {
     return `<div class="results ${view.phase === 'advance' ? 'reward-result' : ''}">
       <div class="result-main">${won ? '<span class="result-symbol" aria-hidden="true">★</span>' : ''}<div>
         <h3>${escape(title)}</h3>
-        ${view.records ? `<p id="result-percentile" aria-live="polite">${progressPercentile(view.records)}</p>` : ''}
+        ${view.records && !endlessMode ? `<p id="result-percentile" aria-live="polite">${progressPercentile(view.records)}</p>` : ''}
         <p>${escape(description)}</p>
       </div></div>
       ${view.phase === 'advance' ? rewardMenu(view) :
-      `<div class="result-buttons"><button class="primary" data-action="copy">${copied ? 'Result copied ✓' : 'Copy result'}</button>
+      `<div class="result-buttons">${!archiveDay ? `<button class="primary" data-action="endless">${endlessMode ? 'Play another endless run' : 'Play an endless run'}</button>` : ''}
+        <button class="secondary" data-action="copy">${copied ? 'Result copied ✓' : 'Copy result'}</button>
         ${archiveDay ? '<button class="secondary" data-action="replay-archive">Replay day</button>' : ''}</div>`}
     </div>`;
   }
@@ -382,8 +373,8 @@ function runReport(records) {
   });
   return `<section class="panel-body run-report" aria-labelledby="run-report-heading">
     <h3 id="run-report-heading">Run report</h3>
-    <h4>Everyone’s stats</h4>
-    <div id="global-records" class="report-group" aria-live="polite">${globalReport(records)}</div>
+    ${endlessMode ? '<p>Endless results stay in this browser and never affect daily stats.</p>' : `<h4>Everyone’s stats</h4>
+    <div id="global-records" class="report-group" aria-live="polite">${globalReport(records)}</div>`}
     <h4>Your stats</h4>
     <p>Pokémon defeated · <strong>${count(records.defeated)} of ${count(records.opponentCount)}</strong></p>
     ${records.partial ? '<p>This run started before tracking was added. Your report covers the battles tracked after the update.</p>' : ''}
@@ -395,7 +386,7 @@ function runReport(records) {
 }
 
 function publishFinishedRun(records) {
-  if (!records || sharedRecords || location.protocol === 'file:') return;
+  if (endlessMode || !records || sharedRecords || location.protocol === 'file:') return;
   sharedRecords = {id: records.id};
   void syncGlobalRecords(records);
   setInterval(() => {
@@ -404,6 +395,7 @@ function publishFinishedRun(records) {
 }
 
 async function syncGlobalRecords(records) {
+  if (endlessMode) return;
   const state = sharedRecords;
   if (state.loading) return;
   state.loading = true;
@@ -460,7 +452,7 @@ function guestId() {
 }
 
 function trackPageLoad() {
-  if (location.protocol === 'file:') return;
+  if (endlessMode || location.protocol === 'file:') return;
   const key = 'bestdle:traffic-visitor';
   let visitor = null;
   try {
@@ -487,7 +479,7 @@ async function postRecords(path, body) {
 }
 
 async function reserveRun() {
-  if (archiveDay || location.protocol === 'file:' || runTicket) return '';
+  if (endlessMode || archiveDay || location.protocol === 'file:' || runTicket) return '';
   try {
     ({ticket: runTicket} = await postRecords('/api/start', {guest: guestId(), day, id: run.stats.id}));
   } catch (error) {
@@ -520,9 +512,10 @@ function render(keepSprites = false) {
     </div></header>
     <main class="frame">
       <section class="route" aria-labelledby="route-heading"><div class="route-head">
-        <div class="route-nav"><h2 id="route-heading">${archiveDay ? 'Archived league' : 'Today’s league'}</h2>
-          <button class="quiet" data-action="archive">${archiveDay ? 'Change date' : 'Archive'}</button></div>
-        <div class="date"><time datetime="${day}">${date}</time>${archiveDay ? '<a href="?">Play today</a>' : '<span id="clock"></span>'}</div></div>
+        <div class="route-nav"><h2 id="route-heading">${endlessMode ? 'Endless mode' : archiveDay ? 'Archived league' : 'Today’s league'}</h2>
+          ${endlessMode ? '<a class="quiet" href="?">Back to daily</a>' : `<button class="quiet" data-action="archive">${archiveDay ? 'Change date' : 'Archive'}</button>`}</div>
+        <div class="date">${endlessMode ? '<span>Random run · Saved locally</span>' : `<time datetime="${day}">${date}</time>${archiveDay ? '<a href="?">Play today</a>' : '<span id="clock"></span>'}`}</div></div>
+        ${endlessMode ? '<p class="mode-note">A fresh team and league each run. Daily progress and stats stay separate.</p>' : ''}
         <ol>${itinerary(view)}</ol></section>
       ${view.phase === 'camp' ? camp(view) : battle(view)}
       ${record(view)}
@@ -828,6 +821,14 @@ function endWalk() {
 
 async function doAction(action) {
   const view = run.view();
+  if (action === 'endless') {
+    const next = nextEndlessSession({...session, run});
+    if (!next) return;
+    if (!saveSession(next, storage)) return dialog('Endless mode', '<p>Your browser could not save the random run. Allow local storage, then try again.</p>');
+    if (endlessMode) location.reload();
+    else location.search = '?endless=1';
+    return;
+  }
   if (action === 'archive') {
     const latest = dayKey(new Date(), -1);
     dialog('Archive', latest < firstChallengeDay ? '<p>Past challenges will appear here after the daily reset.</p>' :
@@ -840,12 +841,12 @@ async function doAction(action) {
   }
   if (action === 'how') {
     dialog('How to play', `<ol class="rules">
-      <li>Start with six Pokémon and an empty bag. The team and opponents rotate at 9 p.m. Pacific.</li>
+      <li>Start with six Pokémon and an empty bag. ${endlessMode ? 'Each Endless run generates a random team and league.' : 'The daily team and opponents rotate at 9 p.m. Pacific.'}</li>
       <li>Pick your lead before each battle. Use Fight to attack, Party to switch, or Bag to use an item. Items spend a turn during battle.</li>
       <li>After each Elite Four win, claim one of three randomly offered rewards. The pool includes +5 levels for one Pokémon, a full-HP revive, full HP for up to two living Pokémon, three Full Restores, or one Max Revive.</li>
       <li>Move PP refills between battles. Levels, HP, fainting, status, and held items carry over. A Max Revive brings a fainted Pokémon back at full HP.</li>
       <li>Beat four Elite Four members and the Champion. ${run.league[0].team.length < 6 ? 'Each Elite Four member brings four or five Pokémon, and the Champion brings six. ' : ''}Your progress saves in this browser.</li>
-      <li>Complete one run per browser each daily challenge. Your run report and the global records appear when the run ends.</li>
+      <li>${endlessMode ? 'Endless runs save locally and never change daily stats. Finish a run to play another random run.' : 'Complete one run per browser each daily challenge. Your run report and the global records appear when the run ends.'}</li>
     </ol>`);
   }
   if (action === 'bag') openBag();
@@ -908,12 +909,12 @@ async function doAction(action) {
   }
   if (action === 'copy') {
     const shareUrl = archiveDay ? `${gameUrl}?archive=${day}` : gameUrl;
-    const text = `${gameName} · ${date}${archiveDay ? ' · Archive' : ''}\n${'🟩'.repeat(view.wins)}${'⬜'.repeat(5 - view.wins)} ${view.wins}/5 · ${view.totalTurns} turns\n${shareUrl}`;
+    const text = `${gameName} · ${endlessMode ? 'Endless run' : date}${archiveDay ? ' · Archive' : ''}\n${'🟩'.repeat(view.wins)}${'⬜'.repeat(5 - view.wins)} ${view.wins}/5 · ${view.totalTurns} turns\n${shareUrl}`;
     (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => {
       copied = true;
       render();
     }).catch(() => {
-      dialog('Your result', `<textarea readonly rows="3" aria-label="Daily result">${escape(text)}</textarea>`);
+      dialog('Your result', `<textarea readonly rows="3" aria-label="${endlessMode ? 'Endless' : 'Daily'} result">${escape(text)}</textarea>`);
       details.querySelector('textarea').select();
     });
   }
