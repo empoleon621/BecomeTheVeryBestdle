@@ -381,3 +381,31 @@ test('older hallway saves refill PP and drop Ether without changing HP, status, 
   assert.equal(view.player.hp, member.maxhp);
   assert.equal(view.moves[0].pp, member.moves[0].maxpp);
 });
+
+test('First Impression stays available after switching in and is skipped on later actions after the reset', () => {
+  const original = new LeagueRun('2026-11-30');
+  assert.ok(original.start('pachirisu'));
+  assert.ok(original.battle.choose('p1', 'move 3'));
+  assert.ok(original.battle.choose('p2', 'switch 2'));
+
+  const opening = new LeagueRun('2026-12-01', structuredClone(original.snapshot()));
+  assert.ok(opening.choose('move 3'));
+  assert.ok(opening.view().log.some(entry => entry.message === 'Lokix used First Impression!'));
+
+  assert.ok(original.choose('move 3'));
+  assert.ok(original.view().log.some(entry => entry.message === 'Lokix used First Impression!'));
+
+  // Keep Lokix healthy enough to stay in against Super Fang on the next turn.
+  const lokix = original.battle.p2.active[0];
+  lokix.sethp(lokix.maxhp);
+  const snapshot = original.snapshot();
+  for (const [instant, expected] of [
+    ['2026-12-01T04:59:59Z', /Lokix used First Impression!/],
+    ['2026-12-01T05:00:00Z', /Lokix used (Leech Life|U-turn|Knock Off)!/],
+  ]) {
+    const run = new LeagueRun(dayKey(new Date(instant)), structuredClone(snapshot));
+    const before = run.view().log.length;
+    assert.ok(run.choose('move 3'));
+    assert.match(run.view().log.slice(before).map(entry => entry.message).join('\n'), expected);
+  }
+});

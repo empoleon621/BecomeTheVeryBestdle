@@ -11,6 +11,7 @@ const STAB = {
 };
 const HAZARDS = {spikes: 3, toxicspikes: 2, stealthrock: 1, stickyweb: 1};
 const RECOVERY = new Set(['recover', 'roost', 'slackoff', 'softboiled', 'milkdrink', 'healorder', 'synthesis', 'morningsun', 'moonlight', 'shoreup', 'strengthsap', 'wish', 'rest']);
+const FIRST_ACTION_MOVES = new Set(['firstimpression', 'fakeout', 'matblock']);
 const OPPOSING_TARGETS = new Set(['normal', 'adjacentFoe', 'randomNormal', 'any', 'allAdjacent', 'allAdjacentFoes']);
 
 function observedSet(battle, target) {
@@ -156,7 +157,7 @@ function statusScore(battle, move, user, target, observed, incoming, attacks) {
   return 4;
 }
 
-export function chooseTrainerAction(battle, seed) {
+export function chooseTrainerAction(battle, seed, {firstActionRules = false} = {}) {
   const {p1, p2} = battle;
   const request = p2.activeRequest;
   const user = p2.active[0];
@@ -167,6 +168,8 @@ export function chooseTrainerAction(battle, seed) {
   const observed = targetAvailable ? observedSet(battle, target) : null;
   const targetSpeed = targetAvailable ? speed(battle, target, observed) : 0;
   const threats = targetAvailable ? threatMoves(battle, target, observed) : [];
+  const openingMoveUnavailable = (pokemon, move) => firstActionRules && pokemon.isActive &&
+    pokemon.activeMoveActions > 0 && FIRST_ACTION_MOVES.has(move.id);
   const trickRoom = Boolean(battle.field.pseudoWeather.trickroom);
   const incoming = pokemon => threats.map(move => ({
     ...damageEstimate(battle, move, target, pokemon, {attackerKnown: observed}), move,
@@ -203,7 +206,7 @@ export function chooseTrainerAction(battle, seed) {
     const health = hp - (takesHit ? threat.mean : 0);
     if (health <= 0) return -200 + health / pokemon.maxhp * 100;
     const attacks = pokemon.moveSlots.filter(slot => slot.pp > 0).map(slot => battle.dex.moves.get(slot.id))
-      .filter(move => move.category !== 'Status');
+      .filter(move => move.category !== 'Status' && !openingMoveUnavailable(pokemon, move));
     const offense = Math.max(0, ...attacks.map(move => attackScore(pokemon, move, threat, health).score));
     return offense * 0.65 + health / pokemon.maxhp * 36 - Math.min(1.5, threat.mean / health) * 36;
   }
@@ -218,8 +221,12 @@ export function chooseTrainerAction(battle, seed) {
   const active = request.active?.[0];
   if (!targetAvailable || !active) return 'default';
   const threat = incoming(user);
-  const moves = active.moves.flatMap((option, index) => option.disabled ? [] :
-    [{move: battle.dex.moves.get(option.id), command: 'move ' + (index + 1)}]);
+  const moves = active.moves.flatMap((option, index) => {
+    if (option.disabled) return [];
+    const move = battle.dex.moves.get(option.id);
+    if (openingMoveUnavailable(user, move)) return [];
+    return [{move, command: 'move ' + (index + 1)}];
+  });
   const attacks = moves.filter(({move}) => move.category !== 'Status').map(({move}) => move);
   const ranked = moves.map(({move, command}) => {
     const assessment = move.category === 'Status'

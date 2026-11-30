@@ -6,6 +6,7 @@ import {newRunStats, recordMove, reportRun, trackBattle} from './run-stats.js';
 const formatid = 'gen9customgame@@@!Team Preview,Terastal Clause';
 const battleFormat = day => day >= expandedElitePoolsFrom ? formatid + ',NatDex Mod' : formatid;
 const smartTrainerFrom = '2026-11-29';
+const firstActionRulesFrom = '2026-12-01';
 const toxicImmunityFrom = '2026-11-27';
 const healing = new Set(['recover', 'roost', 'strengthsap', 'morningsun', 'slackoff']);
 const setup = new Set(['dragondance', 'swordsdance', 'calmmind', 'bulkup', 'quiverdance', 'nastyplot']);
@@ -43,7 +44,9 @@ function damageValue(move, user, target, battle) {
 }
 
 function cpuChoice(battle, seed, day) {
-  if (day >= smartTrainerFrom) return chooseTrainerAction(battle, seed);
+  if (day >= smartTrainerFrom) {
+    return chooseTrainerAction(battle, seed, {firstActionRules: day >= firstActionRulesFrom});
+  }
   const {p1, p2} = battle;
   const request = p2.activeRequest;
   const user = p2.active[0];
